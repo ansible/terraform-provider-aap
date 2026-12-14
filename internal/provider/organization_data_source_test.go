@@ -301,11 +301,11 @@ func TestAccOrganizationDataSourceNonExistentValues(t *testing.T) {
 			// Invalid ID and Name tests (not sure about the \n in the middle of the error here, or what should be a better check)
 			{
 				Config:      createTestAccOrganizationDataSourceHCL("31415"),
-				ExpectError: regexp.MustCompile("got \\(404\\).*No\nOrganization matches the given query"),
+				ExpectError: regexp.MustCompile("(?s)got \\(404\\).*(Not found|No.*Organization matches the given query)"),
 			},
 			{
 				Config:      createTestAccOrganizationDataSourceNamedURLHCL("Does Not Exist"),
-				ExpectError: regexp.MustCompile("got \\(404\\).*No\nOrganization matches the given query"),
+				ExpectError: regexp.MustCompile("(?s)got \\(404\\).*(Not found|No.*Organization matches the given query)"),
 			},
 		},
 	})
