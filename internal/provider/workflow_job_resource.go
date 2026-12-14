@@ -294,6 +294,13 @@ func (r *WorkflowJobResource) launchAndWait(
 			return diags
 		}
 		data.Status = types.StringValue(status)
+		if status == "failed" || status == "error" || status == "canceled" {
+			diags.AddError(
+				fmt.Sprintf("AAP workflow job %s", status),
+				fmt.Sprintf("API Path: %s", data.URL.ValueString()),
+			)
+			return diags
+		}
 	}
 
 	return diags

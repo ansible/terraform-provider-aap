@@ -1005,6 +1005,59 @@ func TestRetryUntilAAPJobReachesAnyFinalState_ErrorHandling(t *testing.T) {
 	})
 }
 
+func TestRetryUntilAAPJobReachesAnyFinalState_FailureStatuses(t *testing.T) {
+	t.Parallel()
+
+	// retry helper is intentionally lenient — it succeeds on any final state;
+	// resources/actions decide failure after polling (see launchAndWait / Invoke).
+	for _, status := range []string{"failed", "error", "canceled", "successful"} {
+		t.Run(status, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			defer ctrl.Finish()
+
+			mockClient := NewMockProviderHTTPClient(ctrl)
+			mockClient.EXPECT().Get("/api/v2/jobs/10/").Return([]byte(fmt.Sprintf(`{"status": "%s"}`, status)), diag.Diagnostics{})
+
+			var gotStatus string
+			retryFunc := retryUntilAAPJobReachesAnyFinalState(t.Context(), mockClient, func(s string) {}, "/api/v2/jobs/10/", &gotStatus)
+			if err := retryFunc(); err != nil {
+				t.Fatalf("expected nil for final status %q, got %v", status, err)
+			}
+			if gotStatus != status {
+				t.Errorf("expected status %q, got %q", status, gotStatus)
+			}
+		})
+	}
+}
+
+func TestAccAAPJob_WaitForCompletion_Failed(t *testing.T) {
+	jobTemplateID := os.Getenv("AAP_TEST_JOB_TEMPLATE_FAIL_ID")
+	if jobTemplateID == "" {
+		t.Skip("AAP_TEST_JOB_TEMPLATE_FAIL_ID must be set")
+	}
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccJobResourcePreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config:      testAccJobWithWaitForCompletionCanceled(jobTemplateID),
+				ExpectError: regexp.MustCompile("AAP job failed"),
+			},
+		},
+	})
+}
+
+func testAccJobWithWaitForCompletionCanceled(jobTemplateID string) string {
+	return fmt.Sprintf(`
+resource "aap_job" "test" {
+	job_template_id                     = %s
+	wait_for_completion                 = true
+	wait_for_completion_timeout_seconds = 60
+}
+`, jobTemplateID)
+}
+
 // assertLogFieldEquals validates a specific field in the parsed log entry
 func assertLogFieldEquals(t *testing.T, logEntry map[string]interface{}, fieldName string, expectedValue interface{}) {
 	t.Helper()

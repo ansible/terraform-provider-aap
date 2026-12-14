@@ -1,0 +1,3 @@
+bugfixes:
+  - resource/aap_job - Fixed an issue where the resource did not fail when the AAP job ended in failed, error, or canceled status with wait_for_completion enabled.
+  - resource/aap_workflow_job - Fixed an issue where the resource did not fail when the AAP workflow job ended in failed, error, or canceled status with wait_for_completion enabled.

@@ -636,6 +636,14 @@ func (r *JobResource) launchAndWait(
 			return diags
 		}
 		data.Status = types.StringValue(status)
+		// Resources must fail on job failure
+		if status == "failed" || status == "error" || status == "canceled" {
+			diags.AddError(
+				fmt.Sprintf("AAP job %s", status),
+				fmt.Sprintf("API Path: %s", data.URL.ValueString()),
+			)
+			return diags
+		}
 	}
 
 	return diags

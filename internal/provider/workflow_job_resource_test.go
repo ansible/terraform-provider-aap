@@ -1026,12 +1026,8 @@ func TestAccAAPWorkflowJob_waitForCompletionWithFailure(t *testing.T) {
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccBasicWorkflowJob(jobTemplateID),
-				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestMatchResourceAttr("aap_workflow_job.test", "status", regexp.MustCompile("^failed$")),
-					resource.TestMatchResourceAttr("aap_workflow_job.test", "url", regexp.MustCompile("^/api(/controller)?/v2/workflow_jobs/[0-9]*/$")),
-					testAccCheckWorkflowJobExists,
-				),
+				Config:      testAccBasicWorkflowJob(jobTemplateID),
+				ExpectError: regexp.MustCompile("AAP workflow job failed"),
 			},
 		},
 	})
