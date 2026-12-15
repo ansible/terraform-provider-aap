@@ -1205,66 +1205,13 @@ func TestAccAAPWorkflowJobDisappears(t *testing.T) {
 func TestWorkflowJobResourceLaunchAndWait(t *testing.T) {
 	t.Parallel()
 
-	testCases := []struct {
-		name               string
-		waitForCompletion  bool
-		waitTimeout        int64
-		mockLaunchResponse []byte
-		mockJobStatus      string
-		expectError        bool
-	}{
-		{
-			name:              "launch without wait",
-			waitForCompletion: false,
-			mockLaunchResponse: []byte(`{
-				"workflow_job_template": 123,
-				"url": "/api/v2/workflow_jobs/456/",
-				"status": "pending"
-			}`),
-			expectError: false,
-		},
-		{
-			name:              "launch with wait - successful",
-			waitForCompletion: true,
-			waitTimeout:       120,
-			mockLaunchResponse: []byte(`{
-				"workflow_job_template": 123,
-				"url": "/api/v2/workflow_jobs/456/",
-				"status": "pending"
-			}`),
-			mockJobStatus: "successful",
-			expectError:   false,
-		},
-	}
-
-	for _, tc := range testCases {
+	for _, tc := range workflowLaunchAndWaitTestCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			defer ctrl.Finish()
 
 			mockClient := NewMockProviderHTTPClient(ctrl)
-
-			// Mock GetLaunchWorkflowJob
-			mockClient.EXPECT().getAPIEndpoint().Return("/api/v2").Times(1)
-			mockClient.EXPECT().
-				doRequest(http.MethodGet, gomock.Any(), nil, nil).
-				Return(&http.Response{StatusCode: http.StatusOK}, []byte(`{"ask_variables_on_launch": false}`), nil).
-				Times(1)
-
-			// Mock LaunchJobTemplate
-			mockClient.EXPECT().getAPIEndpoint().Return("/api/v2").Times(1)
-			mockClient.EXPECT().
-				doRequest(http.MethodPost, gomock.Any(), nil, gomock.Any()).
-				Return(&http.Response{StatusCode: http.StatusCreated}, tc.mockLaunchResponse, nil).
-				Times(1)
-
-			// Mock wait-for-completion if enabled
-			if tc.waitForCompletion {
-				mockClient.EXPECT().
-					Get(gomock.Any()).
-					Return([]byte(fmt.Sprintf(`{"status":"%s"}`, tc.mockJobStatus)), nil).
-					Times(1)
-			}
+			expectLaunchMocks(mockClient, tc)
 
 			resource := &WorkflowJobResource{client: mockClient}
 			data := &WorkflowJobResourceModel{
@@ -1275,15 +1222,8 @@ func TestWorkflowJobResourceLaunchAndWait(t *testing.T) {
 				},
 			}
 
-			ctx := t.Context()
-			diags := resource.launchAndWait(ctx, data)
-
-			if tc.expectError && !diags.HasError() {
-				t.Error("expected error but got none")
-			}
-			if !tc.expectError && diags.HasError() {
-				t.Errorf("unexpected error: %v", diags.Errors())
-			}
+			diags := resource.launchAndWait(t.Context(), data)
+			assertLaunchAndWaitResult(t, tc, diags)
 		})
 	}
 }

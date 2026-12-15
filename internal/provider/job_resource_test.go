@@ -1019,7 +1019,7 @@ func TestRetryUntilAAPJobReachesAnyFinalState_FailureStatuses(t *testing.T) {
 			mockClient.EXPECT().Get("/api/v2/jobs/10/").Return([]byte(fmt.Sprintf(`{"status": "%s"}`, status)), diag.Diagnostics{})
 
 			var gotStatus string
-			retryFunc := retryUntilAAPJobReachesAnyFinalState(t.Context(), mockClient, func(s string) {}, "/api/v2/jobs/10/", &gotStatus)
+			retryFunc := retryUntilAAPJobReachesAnyFinalState(t.Context(), mockClient, func(string) {}, "/api/v2/jobs/10/", &gotStatus)
 			if err := retryFunc(); err != nil {
 				t.Fatalf("expected nil for final status %q, got %v", status, err)
 			}
@@ -1041,14 +1041,14 @@ func TestAccAAPJob_WaitForCompletion_Failed(t *testing.T) {
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config:      testAccJobWithWaitForCompletionCanceled(jobTemplateID),
+				Config:      testAccJobWithWaitForCompletionFailed(jobTemplateID),
 				ExpectError: regexp.MustCompile("AAP job failed"),
 			},
 		},
 	})
 }
 
-func testAccJobWithWaitForCompletionCanceled(jobTemplateID string) string {
+func testAccJobWithWaitForCompletionFailed(jobTemplateID string) string {
 	return fmt.Sprintf(`
 resource "aap_job" "test" {
 	job_template_id                     = %s
@@ -1056,6 +1056,131 @@ resource "aap_job" "test" {
 	wait_for_completion_timeout_seconds = 60
 }
 `, jobTemplateID)
+}
+
+func TestJobResourceLaunchAndWait(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range jobLaunchAndWaitTestCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			defer ctrl.Finish()
+
+			mockClient := NewMockProviderHTTPClient(ctrl)
+			expectLaunchMocks(mockClient, tc)
+
+			resource := &JobResource{client: mockClient}
+			data := &JobResourceModel{
+				JobModel: JobModel{
+					TemplateID:               types.Int64Value(123),
+					WaitForCompletion:        types.BoolValue(tc.waitForCompletion),
+					WaitForCompletionTimeout: types.Int64Value(tc.waitTimeout),
+				},
+			}
+
+			diags := resource.launchAndWait(t.Context(), data)
+			assertLaunchAndWaitResult(t, tc, diags)
+		})
+	}
+}
+
+// launchAndWaitTestCase is shared between Job and WorkflowJob launchAndWait tests.
+type launchAndWaitTestCase struct {
+	name               string
+	waitForCompletion  bool
+	waitTimeout        int64
+	mockLaunchResponse []byte
+	mockJobStatus      string
+	expectError        bool
+}
+
+func launchAndWaitTestCases(templateField, url string) []launchAndWaitTestCase {
+	launchResponse := []byte(fmt.Sprintf(`{
+		"%s": 123,
+		"url": "%s",
+		"status": "pending"
+	}`, templateField, url))
+
+	return []launchAndWaitTestCase{
+		{
+			name:               "launch without wait",
+			waitForCompletion:  false,
+			mockLaunchResponse: launchResponse,
+			expectError:        false,
+		},
+		{
+			name:               "launch with wait - successful",
+			waitForCompletion:  true,
+			waitTimeout:        120,
+			mockLaunchResponse: launchResponse,
+			mockJobStatus:      "successful",
+			expectError:        false,
+		},
+		{
+			name:               "launch with wait - failed",
+			waitForCompletion:  true,
+			waitTimeout:        120,
+			mockLaunchResponse: launchResponse,
+			mockJobStatus:      "failed",
+			expectError:        true,
+		},
+		{
+			name:               "launch with wait - error",
+			waitForCompletion:  true,
+			waitTimeout:        120,
+			mockLaunchResponse: launchResponse,
+			mockJobStatus:      "error",
+			expectError:        true,
+		},
+		{
+			name:               "launch with wait - canceled",
+			waitForCompletion:  true,
+			waitTimeout:        120,
+			mockLaunchResponse: launchResponse,
+			mockJobStatus:      "canceled",
+			expectError:        true,
+		},
+	}
+}
+
+func jobLaunchAndWaitTestCases() []launchAndWaitTestCase {
+	return launchAndWaitTestCases("job_template", "/api/v2/jobs/456/")
+}
+
+func workflowLaunchAndWaitTestCases() []launchAndWaitTestCase {
+	return launchAndWaitTestCases("workflow_job_template", "/api/v2/workflow_jobs/456/")
+}
+
+func expectLaunchMocks(mockClient *MockProviderHTTPClient, tc launchAndWaitTestCase) {
+	mockClient.EXPECT().getAPIEndpoint().Return("/api/v2").Times(1)
+	mockClient.EXPECT().
+		doRequest(http.MethodGet, gomock.Any(), nil, nil).
+		Return(&http.Response{StatusCode: http.StatusOK}, []byte(`{"ask_variables_on_launch": false}`), nil).
+		Times(1)
+
+	mockClient.EXPECT().getAPIEndpoint().Return("/api/v2").Times(1)
+	mockClient.EXPECT().
+		doRequest(http.MethodPost, gomock.Any(), nil, gomock.Any()).
+		Return(&http.Response{StatusCode: http.StatusCreated}, tc.mockLaunchResponse, nil).
+		Times(1)
+
+	if tc.waitForCompletion {
+		mockClient.EXPECT().
+			Get(gomock.Any()).
+			Return([]byte(fmt.Sprintf(`{"status":"%s"}`, tc.mockJobStatus)), nil).
+			Times(1)
+	}
+}
+
+func assertLaunchAndWaitResult(t *testing.T, tc launchAndWaitTestCase, diags interface{ HasError() bool }) {
+	t.Helper()
+	hasError := diags.HasError()
+	if tc.expectError && !hasError {
+		t.Error("expected error but got none")
+	}
+	if !tc.expectError && hasError {
+		t.Errorf("unexpected error: %v", diags)
+	}
 }
 
 // assertLogFieldEquals validates a specific field in the parsed log entry
